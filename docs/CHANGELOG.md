@@ -1,5 +1,23 @@
 # Changelog
 
+## V5.3.0
+
+- **Setup program:** `AeroxLite-Setup.exe` (Inno Setup): Next -> Install -> Finish, no administrator
+  rights, same install folder, shortcuts and Settings > Apps entry; uninstalling asks whether to keep the
+  settings. The updater installs new versions with it silently. The zip with `Install Aerox Lite.bat`
+  stays available; either installer updates a copy installed by the other.
+- **Antivirus false alarm fixed:** the script installer no longer does things behaviour monitors hold
+  against scripts (Bitdefender flagged it): it does not close SteelSeries GG itself, does not remove the
+  "downloaded from the internet" mark, does not write the autostart entry (the app moves its own entry
+  to the installed copy), and its shortcuts start small `.cmd` launchers instead of PowerShell.
+- **After sleep:** the mouse is checked when the computer wakes up and its settings and lighting are
+  restored (once more 2.5 s later for a wireless mouse that is still linking up).
+- **Faster connection:** after start-up, plugging in or waking, a missing mouse is looked for every second.
+- **Fixed:** smart lighting, macros and multi-click got no mouse input.
+- **Fixed:** a crash at start-up on some systems (text wrap width read from Tk as an object).
+- **Smart lighting:** static colours come back instantly when the mouse stops.
+- Smaller program: unused parts of Python and Tcl/Tk are left out.
+
 ## V5.2.0
 
 - **Updater:** Start menu -> "Update Aerox Lite" (added by the installer; `Update Aerox Lite.bat` in the

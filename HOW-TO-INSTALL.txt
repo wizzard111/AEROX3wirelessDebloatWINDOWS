@@ -7,6 +7,11 @@ Aerox Lite is a small free program that replaces SteelSeries GG.
 It lets you change the mouse sensitivity, lighting, buttons and more,
 and shows the battery level next to the clock.
 
+EASIEST WAY: download AeroxLite-Setup.exe from the Releases page and
+run it: Next -> Install -> Finish. Then continue with STEP 3 below.
+This guide describes the zip download (AeroxLite-windows.zip), which
+works just as well.
+
 
 ---------------------------------------------------------------------
 STEP 1. UNZIP THE DOWNLOAD
@@ -34,8 +39,9 @@ STEP 2. RUN THE INSTALLER
 
   3. A black window shows every step. Answer its questions with
      Enter (= yes):
-       - quit SteelSeries GG, if it is running (recommended: GG fights
-         with Aerox Lite over the mouse settings)
+       - if SteelSeries GG is running, quit it yourself (right-click
+         its icon next to the clock -> Exit), then press Enter
+         (recommended: GG fights with Aerox Lite over the mouse settings)
        - put a shortcut on the desktop
      No administrator password is needed.
 

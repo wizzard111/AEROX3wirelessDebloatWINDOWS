@@ -27,19 +27,25 @@ The device protocol is based on the open-source [rivalcfg](https://github.com/fl
 
 > **New to this?** Follow [HOW-TO-INSTALL.txt](HOW-TO-INSTALL.txt), a simple step-by-step guide. It is also included in the download.
 
-1. Download `AeroxLite-windows.zip` from **Releases** and extract it.
-2. Double-click **Install Aerox Lite.bat**. No administrator rights are needed. The installer:
-   1. Offers to quit SteelSeries GG.
+1. Download **`AeroxLite-Setup.exe`** from **Releases**.
+2. Run it. No administrator rights are needed. The installer:
+   1. Asks you to quit SteelSeries GG if it is running.
    2. Installs the program to `%LOCALAPPDATA%\Programs\AeroxLite`.
-   3. Adds a Start menu shortcut, and a desktop shortcut if you want one.
+   3. Adds Start menu shortcuts (**Aerox Lite**, **Update Aerox Lite**), and a desktop shortcut if you want one.
    4. Registers the app in **Settings → Apps**, so it can be uninstalled normally.
    5. Starts the app.
 
-   The log is saved as `install.log`.
+The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php), the installer most free Windows programs use. Silent install: `AeroxLite-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES`.
 
-The same installer also works on the **source code**. Without a ready-made program it finds Python 3.10–3.14 with Tk, or offers to install the official one from python.org for your user only, then builds the app and installs it.
+To remove the app, use **Settings → Apps → Aerox Lite → Uninstall**. It asks whether to delete your settings too.
 
-To remove the app, run `Uninstall Aerox Lite.bat`, or use **Settings → Apps → Aerox Lite → Uninstall**. It asks what to remove:
+### Without the setup program (zip)
+
+`AeroxLite-windows.zip` is attached to each release as before. Extract it and double-click **Install Aerox Lite.bat**: a PowerShell script does the same steps in a console window and saves its log as `install.log`. Either installer can update a copy installed by the other.
+
+The same script also works on the **source code**. Without a ready-made program it finds Python 3.10–3.14 with Tk, or offers to install the official one from python.org for your user only, then builds the app and installs it.
+
+A copy installed this way is removed with `Uninstall Aerox Lite.bat`, or with **Settings → Apps → Aerox Lite → Uninstall**. It asks what to remove:
 
 1. **Only the app.**
 2. **Everything:** the app, its settings and the downloaded folder, including the installer and the uninstaller.
@@ -62,13 +68,13 @@ The app has an updater. Open **Start → Update Aerox Lite** (the installer adds
 
 1. Asks GitHub whether a newer version exists. If not, it says so and stops.
 2. Backs up your settings to `%LOCALAPPDATA%\AeroxLite-updater\backups` (the last 3 backups are kept).
-3. Downloads the new release and checks its SHA-256.
-4. Installs it with the release's own installer; nothing of the old version is left.
+3. Downloads the new `AeroxLite-Setup.exe` (or the zip, for releases that have no setup program) and checks its SHA-256.
+4. Installs it silently with that installer, keeping your desktop shortcut choice; nothing of the old version is left.
 5. Checks that every setting is still there (restores from the backup otherwise) and starts the app again if it was running.
 
 No administrator rights are needed and Windows shows no warning: the updater runs from the program folder, not from a download.
 Installed with an older version that has no Start menu entry? Double-click **Update Aerox Lite.bat** in the downloaded folder once; after that the Start menu entry is there.
-For scripted use: `update.ps1 -Check` (exit code 2 = update available), `-Force`, `-Yes`, `-Package <zip>`.
+For scripted use: `update.ps1 -Check` (exit code 2 = update available), `-Force`, `-Yes`, `-Package <AeroxLite-Setup.exe or zip>`.
 
 The updater is a single script of about 14 KB. It runs only when you start it and keeps nothing besides the small settings backups.
 
@@ -83,7 +89,7 @@ The updater is a single script of about 14 KB. It runs only when you start it an
 
 | | |
 |---|---|
-| Download | `AeroxLite-windows.zip` 12 MB, or the portable `AeroxLite.exe` 12 MB |
+| Download | `AeroxLite-Setup.exe` 9 MB, `AeroxLite-windows.zip` 12 MB, or the portable `AeroxLite.exe` 12 MB |
 | On disk after installing | 25 MB in `%LOCALAPPDATA%\Programs\AeroxLite`; settings a few KB; log files at most 1 MB |
 
 The window is built only when you open it, and the app sleeps until something happens (a setting, the
@@ -103,7 +109,7 @@ row; the built `AeroxLite.exe`, light and dark theme (the dark animation costs t
 | `Install Aerox Lite.bat`, `Uninstall Aerox Lite.bat` | Installer and uninstaller |
 | `Update Aerox Lite.bat` | Updater (`packaging/windows/update.ps1`; also in the Start menu after installing) |
 | `src/` | Application source code |
-| `packaging/windows/` | PyInstaller spec, build, install and uninstall scripts |
+| `packaging/windows/` | PyInstaller spec, Inno Setup script (`AeroxLite.iss`), build, install and uninstall scripts |
 | `packaging/requirements*.txt` | Python dependencies |
 | `tests/` | Unit tests |
 | `docs/CHANGELOG.md` | Version history |
@@ -262,11 +268,17 @@ There are 43 hardware-independent tests; HID and the tray are mocked. The real G
 ### Releasing
 
 ```
-git tag v5.2.0
-git push origin v5.2.0
+git tag v5.3.0
+git push origin v5.3.0
 ```
 
-The workflow runs the tests, builds and self-tests the EXE, and attaches `AeroxLite-windows.zip` (installer + program) and `AeroxLite.exe` to a GitHub Release.
+The workflow runs the tests, builds and self-tests the EXE, builds `AeroxLite-Setup.exe` with Inno Setup (version taken from the tag), and attaches it, `AeroxLite-windows.zip` (script installer + program) and `AeroxLite.exe` to a GitHub Release.
+
+To build the setup program by hand: build the program first, then `ISCC /DAppVersion=5.3.0 packaging\windows\AeroxLite.iss` ([Inno Setup 6](https://jrsoftware.org/isdl.php)). The result is `build\installer\AeroxLite-Setup.exe`.
+
+### Code signing
+
+Releases are not signed yet, so Windows SmartScreen may say "unknown publisher" the first time. Free code signing for open-source projects by the SignPath Foundation is being applied for.
 
 ## Disclaimer
 

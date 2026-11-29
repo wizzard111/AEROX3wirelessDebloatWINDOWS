@@ -121,9 +121,7 @@ if (Test-Path (Join-Path $here "AeroxLite.ico")) {
 # PowerShell with command-line options (such shortcuts are a classic sign of malware to antivirus programs).
 $updateCmd = Join-Path $InstallDir "Update Aerox Lite.cmd"
 $uninstallCmd = Join-Path $InstallDir "Uninstall Aerox Lite.cmd"
-Set-Content -LiteralPath $updateCmd -Encoding ASCII -Value @(
-    '@echo off', 'title Aerox Lite updater',
-    'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0update.ps1" -Pause %*')
+if (Test-Path (Join-Path $here "Update Aerox Lite.cmd")) { Copy-Item (Join-Path $here "Update Aerox Lite.cmd") $updateCmd -Force }
 # One line: cmd has read it all before uninstall.ps1 deletes this file together with the folder.
 Set-Content -LiteralPath $uninstallCmd -Encoding ASCII -Value @(
     '@echo off', 'title Aerox Lite uninstaller',
@@ -140,7 +138,7 @@ function New-Shortcut([string]$path) {
 New-Item -ItemType Directory -Force $StartMenuDir | Out-Null
 New-Shortcut (Join-Path $StartMenuDir "Aerox Lite.lnk")
 Write-Host "Start menu: Aerox Lite"
-if (Test-Path $updatePs1) {
+if ((Test-Path $updatePs1) -and (Test-Path $updateCmd)) {
     $s = $shell.CreateShortcut((Join-Path $StartMenuDir "Update Aerox Lite.lnk"))
     $s.TargetPath = $updateCmd
     $s.WorkingDirectory = $InstallDir; $s.IconLocation = $icon
@@ -161,7 +159,7 @@ Step "Registering in Settings > Apps (for uninstalling)"
 $uninstall = '"' + $uninstallCmd + '"'
 New-Item -Force $UninstallKey | Out-Null
 $props = @{
-    DisplayName = "Aerox Lite"; DisplayVersion = "5.2.0"; Publisher = "reflex"
+    DisplayName = "Aerox Lite"; DisplayVersion = "5.3.0"; Publisher = "reflex"
     DisplayIcon = ($icon -replace ',0$', ''); InstallLocation = $InstallDir; UninstallString = $uninstall
     URLInfoAbout = "https://github.com/wizzard111/AEROX3wirelessDebloatWINDOWS"
 }
@@ -169,6 +167,8 @@ foreach ($k in $props.Keys) { New-ItemProperty -Path $UninstallKey -Name $k -Val
 foreach ($k in "NoModify", "NoRepair") { New-ItemProperty -Path $UninstallKey -Name $k -Value 1 -PropertyType DWord -Force | Out-Null }
 $kb = [int]((Get-ChildItem $InstallDir -Recurse -File | Measure-Object Length -Sum).Sum / 1KB)
 New-ItemProperty -Path $UninstallKey -Name EstimatedSize -Value $kb -PropertyType DWord -Force | Out-Null
+# Installed earlier with AeroxLite-Setup.exe: its uninstaller went with the old folder, so its entry goes too.
+Remove-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{40CDDBA9-6423-495D-8926-DA538D6900B6}_is1" -Recurse -Force -ErrorAction SilentlyContinue
 
 # "Start with Windows" from an older copy (e.g. in Downloads) is moved to the installed one by the
 # program itself on its next start; the installer does not write autostart entries.

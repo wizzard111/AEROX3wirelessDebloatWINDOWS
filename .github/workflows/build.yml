@@ -46,6 +46,21 @@ jobs:
             if ($p.ExitCode -ne 0) { throw "self-test failed for $exe ($($p.ExitCode))" }
           }
 
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          # Version: the tag (v5.3.0) on a release, otherwise the newest "## V..." heading of the changelog.
+          $v = if ("${{ github.ref }}" -like "refs/tags/v*") { "${{ github.ref_name }}".TrimStart("v") }
+               else { [regex]::Match((Get-Content docs/CHANGELOG.md -Raw), '(?m)^## V(\d+(\.\d+)*)').Groups[1].Value }
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress | Out-Host
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc /Q "/DAppVersion=$v" packaging/windows/AeroxLite.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+          Get-Item build/installer/AeroxLite-Setup.exe | Format-List Name, Length, @{n="Version";e={$_.VersionInfo.ProductVersion}}
+
       - name: Package
         shell: pwsh
         run: |
@@ -53,14 +68,16 @@ jobs:
           New-Item -ItemType Directory -Force pkg/AeroxLite/app | Out-Null
           Copy-Item "Install Aerox Lite.bat", "Uninstall Aerox Lite.bat", "Update Aerox Lite.bat", HOW-TO-INSTALL.txt pkg/AeroxLite/
           Copy-Item build/dist/AeroxLite pkg/AeroxLite/app/ -Recurse
-          Copy-Item packaging/windows/install.ps1, packaging/windows/uninstall.ps1, packaging/windows/update.ps1, packaging/windows/build.ps1, packaging/windows/AeroxLite.ico, LICENSE pkg/AeroxLite/app/
+          Copy-Item packaging/windows/install.ps1, packaging/windows/uninstall.ps1, packaging/windows/update.ps1, packaging/windows/build.ps1, packaging/windows/AeroxLite.ico, "packaging/windows/Update Aerox Lite.cmd", LICENSE pkg/AeroxLite/app/
           Compress-Archive -Path pkg/AeroxLite -DestinationPath AeroxLite-windows.zip
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: AeroxLite-windows
-          path: AeroxLite-windows.zip
+          path: |
+            AeroxLite-windows.zip
+            build/installer/AeroxLite-Setup.exe
 
       - name: Release notes for this version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -71,6 +88,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
+            build/installer/AeroxLite-Setup.exe
             AeroxLite-windows.zip
             build/portable/AeroxLite.exe
           body_path: release-notes.md

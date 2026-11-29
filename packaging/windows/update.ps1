@@ -1,7 +1,7 @@
 # Aerox Lite updater for Windows (started by "Update Aerox Lite.bat").
 # 1. asks GitHub for the latest release and compares it with the installed version;
 # 2. backs up the settings (%APPDATA%\AeroxLite);
-# 3. downloads the release, checks its SHA-256, and installs it with the release's own installer
+# 3. downloads the release (AeroxLite-Setup.exe, or the zip of older releases), checks its SHA-256 and installs it
 #    (it replaces the old program folder completely, so nothing of the old version is left);
 # 4. makes sure every setting is still there (restores from the backup otherwise),
 #    deletes the download and starts the app again if it was running.
@@ -9,7 +9,7 @@
 # Options: -Check   only report whether an update exists (exit code 2 = update available)
 #          -Force   reinstall even when the installed version is the latest
 #          -Yes     no questions
-#          -Package <file.zip>  install a release zip that is already downloaded (no internet needed)
+#          -Package <file>      install an already downloaded AeroxLite-Setup.exe or release zip (no internet needed)
 #          -NoLaunch            do not start the app afterwards
 #          -Pause               wait for Enter at the end (the Start menu shortcut uses it)
 param(
@@ -31,7 +31,10 @@ param(
 
 # ---------------------------------------------------------------- what differs between the apps
 $AppName = "Aerox Lite"
-$Asset = "AeroxLite-windows.zip"
+$SetupAsset = "AeroxLite-Setup.exe"   # Inno Setup installer (preferred)
+$Asset = "AeroxLite-windows.zip"      # older releases: zip with app\install.ps1
+# Settings > Apps entry written by AeroxLite-Setup.exe (Inno Setup AppId)
+$InnoKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{40CDDBA9-6423-495D-8926-DA538D6900B6}_is1"
 $ExeName = "AeroxLite.exe"
 $DesktopLnk = Join-Path $DesktopDir "Aerox Lite.lnk"
 $KeepBackups = 3
@@ -116,12 +119,13 @@ try {
     if (-not $owned) { Fail "another update of $AppName is already running" }
 
     # ------------------------------------------------------------ 1. versions
-    $installedText = (Get-ItemProperty -Path $UninstallKey -ErrorAction SilentlyContinue).DisplayVersion
+    $installedText = (Get-ItemProperty -Path $InnoKey -ErrorAction SilentlyContinue).DisplayVersion
+    if (-not $installedText) { $installedText = (Get-ItemProperty -Path $UninstallKey -ErrorAction SilentlyContinue).DisplayVersion }
     $isInstalled = Test-Installed
     $installed = if ($isInstalled) { ConvertTo-Version $installedText } else { $null }
     Info ("Installed: " + $(if (-not $isInstalled) { "not installed" } elseif ($installedText) { "v$installedText" } else { "unknown version" }))
 
-    $download = $null; $digest = $null; $latestText = $null
+    $download = $null; $digest = $null; $latestText = $null; $fallback = $null; $fileName = $Asset
     if ($Package) {
         if (-not (Test-Path -LiteralPath $Package)) { Fail "file not found: $Package" }
         $Package = (Resolve-Path -LiteralPath $Package).Path
@@ -132,9 +136,10 @@ try {
         catch { }
         if ($release -and $release.tag_name) {
             $latestText = "$($release.tag_name)".TrimStart('v', 'V')
-            $a = @($release.assets | Where-Object { $_.name -eq $Asset })[0]
-            if (-not $a) { Fail "release $($release.tag_name) has no $Asset" }
-            $download = $a.browser_download_url
+            $a = @($release.assets | Where-Object { $_.name -eq $SetupAsset })[0]
+            if (-not $a) { $a = @($release.assets | Where-Object { $_.name -eq $Asset })[0] }
+            if (-not $a) { Fail "release $($release.tag_name) has neither $SetupAsset nor $Asset" }
+            $download = $a.browser_download_url; $fileName = $a.name
             if ("$($a.digest)" -match '^sha256:([0-9a-fA-F]{64})$') { $digest = $Matches[1].ToUpperInvariant() }
             Info "Latest:    v$latestText ($([math]::Round($a.size / 1MB, 1)) MB)"
         } else {
@@ -149,7 +154,9 @@ try {
             if ($page -notmatch '/releases/tag/([^/?#]+)') { Fail "GitHub did not say which version is the latest" }
             $tag = $Matches[1]
             $latestText = $tag.TrimStart('v', 'V')
-            $download = "https://github.com/$repo/releases/download/$tag/$Asset"
+            # Without the API the asset list is unknown: the installer first, the zip when the release has none.
+            $download = "https://github.com/$repo/releases/download/$tag/$SetupAsset"; $fileName = $SetupAsset
+            $fallback = "https://github.com/$repo/releases/download/$tag/$Asset"
             Info "Latest:    v$latestText"
         }
 
@@ -173,25 +180,36 @@ try {
 
     # ------------------------------------------------------------ 2. download (before closing the app)
     if (-not $Package) {
-        Step "Downloading $Asset"
-        $Package = Join-Path $work $Asset
-        try { Save-Download $download $Package } catch { Fail "$_" }
+        Step "Downloading $fileName"
+        $Package = Join-Path $work $fileName
+        try { Save-Download $download $Package }
+        catch {
+            if (-not $fallback) { Fail "$_" }
+            Info "This release has no $SetupAsset; downloading $Asset instead."
+            $Package = Join-Path $work $Asset
+            try { Save-Download $fallback $Package } catch { Fail "$_" }
+        }
         if ($digest) {
             $hash = (Get-FileHash -LiteralPath $Package -Algorithm SHA256).Hash
             if ($hash -ne $digest) { Fail "the download is damaged (SHA-256 does not match). Try again." }
             Info "SHA-256 checked"
         }
     }
-    Step "Unpacking"
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $unpacked = Join-Path $work "release"
-    try { [IO.Compression.ZipFile]::ExtractToDirectory($Package, $unpacked) } catch { Fail "cannot unpack $Package ($($_.Exception.Message))" }
-    $installer = Get-ChildItem -LiteralPath $unpacked -Recurse -Filter "install.ps1" |
-        Where-Object { $_.Directory.Name -eq "app" } | Select-Object -First 1
-    if (-not $installer) { Fail "this is not a $AppName release (app\install.ps1 is missing)" }
-    if (-not $latestText) {   # -Package: the version comes from the release itself, when it says
-        $vf = Join-Path $installer.DirectoryName "VERSION"
-        if (Test-Path $vf) { $latestText = (Get-Content $vf -Raw).Trim() }
+    $setup = $Package -like "*.exe"
+    if ($setup) {
+        if (-not $latestText) { $latestText = (Get-Item -LiteralPath $Package).VersionInfo.ProductVersion }
+    } else {
+        Step "Unpacking"
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $unpacked = Join-Path $work "release"
+        try { [IO.Compression.ZipFile]::ExtractToDirectory($Package, $unpacked) } catch { Fail "cannot unpack $Package ($($_.Exception.Message))" }
+        $installer = Get-ChildItem -LiteralPath $unpacked -Recurse -Filter "install.ps1" |
+            Where-Object { $_.Directory.Name -eq "app" } | Select-Object -First 1
+        if (-not $installer) { Fail "this is not a $AppName release (app\install.ps1 is missing)" }
+        if (-not $latestText) {   # -Package: the version comes from the release itself, when it says
+            $vf = Join-Path $installer.DirectoryName "VERSION"
+            if (Test-Path $vf) { $latestText = (Get-Content $vf -Raw).Trim() }
+        }
     }
 
     # ------------------------------------------------------------ 3. settings backup
@@ -214,12 +232,24 @@ try {
     $hadDesktopLnk = Test-Path -LiteralPath $DesktopLnk
     Step "Installing $AppName $(if ($latestText) { "v$latestText" })"
     if ($wasRunning) { Info "$AppName is running: it is closed for the update and started again afterwards." }
-    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $installer.FullName @(Get-InstallerArgs)
-    if ($LASTEXITCODE -ne 0) { Fail "the installer stopped with code $LASTEXITCODE (see the messages above)" }
-    # The installer answers "yes" to the desktop shortcut question; keep the user's earlier choice.
-    if (-not $hadDesktopLnk -and (Test-Path -LiteralPath $DesktopLnk)) { Remove-Item -LiteralPath $DesktopLnk -Force }
-    if ($latestText -and (Test-Path $UninstallKey)) {
-        Set-ItemProperty -Path $UninstallKey -Name DisplayVersion -Value $latestText
+    if ($setup) {
+        # Silent Inno Setup: closes the running app itself, keeps the desktop shortcut choice.
+        $log = Join-Path $work "setup.log"
+        $tasks = if ($hadDesktopLnk) { "desktopicon" } else { "!desktopicon" }
+        $p = Start-Process -FilePath $Package -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCANCEL", "/MERGETASKS=`"$tasks`"", "/LOG=`"$log`"")
+        if ($p.ExitCode -ne 0) {
+            if (Test-Path $log) { Get-Content $log -Tail 15 | ForEach-Object { Info $_ } }
+            Fail "the installer stopped with code $($p.ExitCode)"
+        }
+    } else {
+        & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $installer.FullName @(Get-InstallerArgs)
+        if ($LASTEXITCODE -ne 0) { Fail "the installer stopped with code $LASTEXITCODE (see the messages above)" }
+        # The installer answers "yes" to the desktop shortcut question; keep the user's earlier choice.
+        if (-not $hadDesktopLnk -and (Test-Path -LiteralPath $DesktopLnk)) { Remove-Item -LiteralPath $DesktopLnk -Force }
+        if ($latestText -and (Test-Path $UninstallKey)) {
+            Set-ItemProperty -Path $UninstallKey -Name DisplayVersion -Value $latestText
+        }
     }
 
     # ------------------------------------------------------------ 5. settings check
