@@ -321,6 +321,20 @@ def set_autostart(on):
     except Exception as e: raise OSError(str(e)) from e
 
 
+def refresh_autostart():
+    """'Start with Windows' is on but points to another copy (e.g. the one in Downloads before it was
+    installed): point it to this program. The installer leaves the Run key alone."""
+    if not getattr(sys, "frozen", False): return
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+            cur = winreg.QueryValueEx(key, "AeroxLite")[0]
+    except OSError:
+        return
+    if cur != f'"{sys.executable}" --tray':
+        set_autostart(True)
+
+
 TITLE_COLOR, BORDER_COLOR = 0x00303030, 0x00585858  # COLORREF 0x00BBGGRR — gray
 
 
@@ -461,7 +475,14 @@ class App:
         self.aerox = self.mouse = Mouse()
         self.gen, self.gv = generic.GenericMouse(hid, KNOWN_PIDS), None
         self._plugged = False
+        # Until _fast_until a missing mouse is looked for every second (start-up, plug-in, wake from sleep:
+        # the system lists the device a moment after its arrival notice). Until _boost_until a connected but
+        # silent wireless mouse is asked for its battery every 2 s, so its lighting is restored at once.
+        self._fast_until, self._boost_until, self._resumed = time.monotonic() + 60, 0.0, False
         set_palette(self.cfg["theme"])
+        if self.cfg["autostart"]:
+            try: refresh_autostart()
+            except OSError: pass
         self.stop_event = threading.Event()
         self.threads = []
         self.ui_q, self.jobs = queue.Queue(), queue.Queue()
@@ -493,6 +514,7 @@ class App:
             try:
                 self.raw = winput.RawInput(self._on_move, self._macro_key, on_error=lambda e: self.log("Raw input unavailable: {0}".format(e), True))
                 self.raw.on_hotplug = self._on_hotplug  # SteelSeries device plugged in/out: check now
+                self.raw.on_resume = self._on_resume    # wake from sleep / hibernation: restore the mouse
             except Exception as e: self.log('Raw input unavailable: {0}'.format(e))
         self._init_modules()
         self.root = tk.Tk()
@@ -956,8 +978,10 @@ class App:
     def _scale_wraps(self, widget):
         """Text wrapping widths are in pixels: keep them proportional to the interface size."""
         for w in widget.winfo_children():
-            if isinstance(w, tk.Label) and int(w.cget("wraplength") or 0) > 0:
-                if not hasattr(w, "_ax_wrap"): w._ax_wrap = int(w.cget("wraplength"))
+            if isinstance(w, tk.Label):
+                # cget() can return a Tcl object (screen distance), not an int: let Tk convert it
+                if not hasattr(w, "_ax_wrap"): w._ax_wrap = w.winfo_pixels(w.cget("wraplength") or 0)
+                if w._ax_wrap <= 0: continue
                 w.config(wraplength=self._px(w._ax_wrap))
             self._scale_wraps(w)
 
@@ -1276,6 +1300,8 @@ class App:
             if "buttons" in cats: m.set_buttons(c["binds"])
             if "light" in cats:
                 L = c["light"]; k = L["brightness"] / 100; dark = c["eco"] or c.get("_saver", False)
+                # smart lighting: the mouse is moving right now — stay dark, _smart restores it on the stop
+                dark = dark or (getattr(self, "moving", False) and not save)
                 m.set_reactive(scale(hex2rgb(L["reactive_color"]), k) if L["reactive"] and not dark else None)
                 if dark:
                     for z in range(3): m.set_zone(z, (0, 0, 0))
@@ -1307,7 +1333,28 @@ class App:
             self._apply(*job)
 
     def _on_hotplug(self):
+        self._fast_until = max(self._fast_until, time.monotonic() + 20)
         self._plugged = True; self._mon_wake.set()
+
+    def _on_resume(self):
+        now = time.monotonic()
+        self._fast_until = max(self._fast_until, now + 30); self._boost_until = max(self._boost_until, now + 30)
+        self._resumed = True; self._mon_wake.set()
+
+    def _slept(self):
+        """True once after the computer slept: the monotonic clock stands still during sleep here,
+        the wall clock does not."""
+        wall, mono = time.time(), time.monotonic()
+        prev, self._clocks = getattr(self, "_clocks", None), (wall, mono)
+        return prev is not None and (wall - prev[0]) - (mono - prev[1]) > 10
+
+    def _restore(self, cats):
+        """Apply now and once more a little later: a wireless mouse that has only just linked up
+        (connect, wake) can miss the first commands or replace them with what it has stored."""
+        def go():
+            self.enqueue(cats)
+            self.root.after(2500, lambda: self.enqueue({"light"}))
+        self.post(go)
 
     def _present(self):
         """Is the connected mouse still on the USB bus? (unplugging a wired mouse gives no read error
@@ -1321,6 +1368,13 @@ class App:
             if self._plugged:  # a SteelSeries device came or went: is ours still there?
                 self._plugged = False
                 if self.mouse.connected() and not self._present(): self.mouse.close()
+            if self._slept(): self._on_resume()
+            if self._resumed:  # woke from sleep: the mouse may have lost its lighting, check it now
+                self._resumed = False
+                self.log('Computer woke up — checking the mouse')
+                if self.mouse.connected():
+                    last = 0  # battery check right away
+                    if self.cfg["apply_on_connect"]: self._restore({"dpi", "poll", "power", "buttons", "light"})
             if was_conn and not self.mouse.connected():
                 self.log('Mouse disconnected', True); was_conn = False
             if not self.mouse.connected():
@@ -1330,7 +1384,8 @@ class App:
                     self.log('Connected: {0} (PID 0x{1:04X}), '.format(m.product, m.pid)
                              + ('2.4 GHz dongle' if m.wireless else 'USB cable'))
                     last, was_conn, waiting_logged, conn_posted = 0, True, False, True; self.post("conn"); self._fx_wake.set()
-                    if self.cfg["apply_on_connect"]: self.post(lambda: self.enqueue({"dpi", "poll", "power", "buttons", "light"}))
+                    self._boost_until = max(self._boost_until, time.monotonic() + 30)
+                    if self.cfg["apply_on_connect"]: self._restore({"dpi", "poll", "power", "buttons", "light"})
                 else:
                     if not waiting_logged: self.log('Mouse not found — waiting for connection…'); waiting_logged = True
                     if self.mouse.diag != last_diag:
@@ -1340,9 +1395,13 @@ class App:
                     if conn_posted is not False: conn_posted = False; self.post("conn"); self._fx_wake.set()
                     # With device notifications (Linux inotify, Windows) the listener wakes us on plug-in;
                     # the timeout is only a safety net. Otherwise check every few seconds.
+                    # Right after start-up, a plug-in or a wake the device often appears a little later: look
+                    # every second for a while instead of waiting for the next notification.
                     hot = bool(self.raw and getattr(self.raw, "hotplug", False) and self.raw.is_alive())
-                    self._mon_wake.wait(30 if hot else (2 if self._visible else 4)); self._mon_wake.clear(); continue
-            interval = 30 if self.batt[0] is not None else 20  # asleep: movement wakes us earlier (_on_move)
+                    fast = time.monotonic() < self._fast_until
+                    self._mon_wake.wait(1 if fast else (15 if hot else (2 if self._visible else 4)))
+                    self._mon_wake.clear(); continue
+            interval = self._batt_interval()  # asleep: movement wakes us earlier (_on_move)
             if time.monotonic() - last >= interval:
                 prev = self.batt
                 self.batt = self.mouse.battery(); last = time.monotonic()
@@ -1357,10 +1416,14 @@ class App:
                         self.log('Mouse asleep or powered off' if lvl is None else 'Battery: {0}%'.format(lvl) + (' (charging)' if ch else ""))
                 if prev[0] is None and self.batt[0] is not None and self.cfg["apply_on_connect"]:
                     self.log('Mouse awake — restoring lighting')
-                    self.post(lambda: self.enqueue({"light"}))  # mouse woke up / powered on
+                    self._restore({"light"})  # mouse woke up / powered on
                 if self.batt != prev: self._fx_wake.set()
-            interval = 30 if self.batt[0] is not None else 20
+            interval = self._batt_interval()
             self._mon_wake.wait(max(0.5, last + interval - time.monotonic())); self._mon_wake.clear()
+
+    def _batt_interval(self):
+        if self.batt[0] is not None: return 30
+        return 2 if time.monotonic() < self._boost_until else 20  # just connected / woke: mouse links up soon
 
     def _effects(self):
         t0, last = time.monotonic(), None
@@ -1421,7 +1484,7 @@ class App:
                                 for z in range(3): self.mouse.set_zone(z, (0, 0, 0), fast=True)
                         except IOError: pass
                     else:
-                        self.post(lambda: self.enqueue({"light"}))
+                        self._smart_restore(L)
                 self.post(self._preview_kick)
             # Preserve 50 ms responsiveness only while smart lighting is active.
             # Otherwise there is no reason to wake this worker 20 times per second.
@@ -1431,6 +1494,20 @@ class App:
             self._smart_wake.wait(min(waits) if waits else None)
 
     # ---------- modules (directional sensitivity, multi-click, smart battery)
+    def _smart_restore(self, L):
+        """Lighting back on after a move. Static colours go straight to the zones (three quick
+        commands, as when they were turned off); other modes take the full apply via the queue."""
+        if L["mode"] == "static" and self._aerox_on():
+            k = L["brightness"] / 100
+            try:
+                with self.mouse.lock:
+                    if self.moving or self._dark(): return
+                    for z, c in enumerate(L["colors"]): self.mouse.set_zone(z, scale(hex2rgb(c), k), fast=True)
+                return
+            except IOError:
+                pass
+        self.post(lambda: self.enqueue({"light"}))
+
     def _aerox_on(self):
         return self.mouse.connected() and not self.mouse.generic
 

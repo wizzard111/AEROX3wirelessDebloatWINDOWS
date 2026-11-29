@@ -13,12 +13,34 @@ EXCLUDES = ['unittest', 'pydoc', 'doctest', 'pdb', 'test', 'tkinter.test', 'idle
             # image formats / colour management the app never uses (the AVIF codec alone is ~7.5 MB)
             'PIL._avif', 'PIL.AvifImagePlugin', 'PIL._webp', 'PIL.WebPImagePlugin', 'PIL._imagingcms', 'PIL.ImageCms',
             # no network access: drops OpenSSL (~6 MB); hashlib falls back to its built-in hashes
-            'ssl', '_ssl', '_hashlib']
+            'ssl', '_ssl', '_hashlib',
+            # never loaded at run time (checked in sys.modules after a full self-test): unicodedata
+            # (1.1 MB, only for regex named escapes / IDNA), XML, sockets, mail/HTTP; shutil and zipfile
+            # work without bz2/lzma
+            'unicodedata', 'xml', 'pyexpat', '_elementtree', 'socket', '_socket', 'select', 'selectors',
+            'email', 'http', 'urllib.request', 'ftplib', 'netrc', 'mimetypes',
+            'bz2', '_bz2', 'lzma', '_lzma']
+
+# Tcl encodings Windows can use as its ANSI / OEM code page; Tcl's UTF-8 and Unicode are built in.
+KEEP_ENC = {'ascii', 'iso8859-1', 'cp437', 'cp737', 'cp775', 'cp850', 'cp852', 'cp855', 'cp857', 'cp860',
+            'cp861', 'cp862', 'cp863', 'cp864', 'cp865', 'cp866', 'cp869', 'cp874', 'cp932', 'cp936',
+            'cp949', 'cp950'} | {'cp125%d' % i for i in range(9)}
+# Tcl/Tk files the app never uses: clock translations and time zones, demo images, test and HTTP packages.
+DROP = ('_tcl_data/tzdata', '_tcl_data/msgs/', '_tk_data/images/', 'tcl8/8.5/tcltest', 'tcl8/8.6/http',
+        '_tcl_data/http1.0/')
+
+
+def _needed(dest):
+    d = dest.replace('\\', '/')
+    if any(x in d for x in DROP):
+        return False
+    if '_tcl_data/encoding/' in d:
+        return os.path.splitext(os.path.basename(d))[0] in KEEP_ENC
+    return True
 
 
 def trim_datas(datas):
-    """Tcl's time-zone database is only used by Tcl's own clock command, which the app does not use."""
-    return [d for d in datas if '_tcl_data/tzdata' not in d[0].replace('\\', '/')]
+    return [d for d in datas if _needed(d[0])]
 
 a = Analysis(
     [os.path.join(SRC, 'aerox_lite.py')],

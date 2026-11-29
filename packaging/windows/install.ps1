@@ -38,13 +38,14 @@ Write-Host "================================================"
 
 # ---------------------------------------------------------------- 1. SteelSeries GG
 $gg = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like "SteelSeriesGG*" -or $_.ProcessName -like "SteelSeriesEngine*" }
+# The installer does not close other programs itself: the user quits GG (closing other processes is
+# something antivirus behaviour monitors hold against a script).
 if ($gg) {
     Step "SteelSeries GG is running"
     Write-Host "It overwrites the mouse settings and lighting while it runs."
-    if (Ask "Quit SteelSeries GG now?") {
-        $gg | Stop-Process -Force -ErrorAction SilentlyContinue
-        Write-Host "Done. To stop it from starting with Windows: Task Manager > Startup apps > SteelSeries GG > Disable."
-    }
+    Write-Host "Quit it: right-click its icon next to the clock > Exit."
+    Write-Host "To stop it from starting with Windows: Task Manager > Startup apps > SteelSeries GG > Disable."
+    if (-not $Yes) { Read-Host "Press Enter to continue" | Out-Null }
 }
 
 # ---------------------------------------------------------------- 2. the program
@@ -116,8 +117,17 @@ if (Test-Path (Join-Path $here "AeroxLite.ico")) {
     Copy-Item (Join-Path $here "AeroxLite.ico") (Join-Path $InstallDir "AeroxLite.ico") -Force
     $icon = Join-Path $InstallDir "AeroxLite.ico"
 }
-# Downloaded files carry "from the internet": SmartScreen would ask on every start.
-Get-ChildItem $InstallDir -Recurse -File | Unblock-File
+# Small launchers in the install folder: shortcuts and Settings > Apps start these instead of
+# PowerShell with command-line options (such shortcuts are a classic sign of malware to antivirus programs).
+$updateCmd = Join-Path $InstallDir "Update Aerox Lite.cmd"
+$uninstallCmd = Join-Path $InstallDir "Uninstall Aerox Lite.cmd"
+Set-Content -LiteralPath $updateCmd -Encoding ASCII -Value @(
+    '@echo off', 'title Aerox Lite updater',
+    'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0update.ps1" -Pause %*')
+# One line: cmd has read it all before uninstall.ps1 deletes this file together with the folder.
+Set-Content -LiteralPath $uninstallCmd -Encoding ASCII -Value @(
+    '@echo off', 'title Aerox Lite uninstaller',
+    'copy /y "%~dp0uninstall.ps1" "%TEMP%\aerox-lite-uninstall.ps1" >nul & powershell -NoProfile -ExecutionPolicy Bypass -File "%TEMP%\aerox-lite-uninstall.ps1" %* & del "%TEMP%\aerox-lite-uninstall.ps1" >nul 2>&1 & pause & exit /b')
 
 Step "Creating shortcuts"
 $shell = New-Object -ComObject WScript.Shell
@@ -132,8 +142,7 @@ New-Shortcut (Join-Path $StartMenuDir "Aerox Lite.lnk")
 Write-Host "Start menu: Aerox Lite"
 if (Test-Path $updatePs1) {
     $s = $shell.CreateShortcut((Join-Path $StartMenuDir "Update Aerox Lite.lnk"))
-    $s.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $s.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $updatePs1 + '" -Pause'
+    $s.TargetPath = $updateCmd
     $s.WorkingDirectory = $InstallDir; $s.IconLocation = $icon
     $s.Description = "Installs the newest version of Aerox Lite; the settings are kept"
     $s.Save()
@@ -149,7 +158,7 @@ if (Ask "Also put a shortcut on the desktop?") {
 try { Start-Process "$env:SystemRoot\System32\ie4uinit.exe" -ArgumentList "-show" -WindowStyle Hidden -Wait -ErrorAction Stop } catch { }
 
 Step "Registering in Settings > Apps (for uninstalling)"
-$uninstall = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $InstallDir "uninstall.ps1") + '"'
+$uninstall = '"' + $uninstallCmd + '"'
 New-Item -Force $UninstallKey | Out-Null
 $props = @{
     DisplayName = "Aerox Lite"; DisplayVersion = "5.2.0"; Publisher = "reflex"
@@ -161,12 +170,8 @@ foreach ($k in "NoModify", "NoRepair") { New-ItemProperty -Path $UninstallKey -N
 $kb = [int]((Get-ChildItem $InstallDir -Recurse -File | Measure-Object Length -Sum).Sum / 1KB)
 New-ItemProperty -Path $UninstallKey -Name EstimatedSize -Value $kb -PropertyType DWord -Force | Out-Null
 
-# "Start with Windows" from an older copy (e.g. in Downloads) should now start the installed one.
-$run = Get-ItemProperty -Path $RunKey -Name AeroxLite -ErrorAction SilentlyContinue
-if ($run) {
-    Set-ItemProperty -Path $RunKey -Name AeroxLite -Value ('"' + $target + '" --tray')
-    Write-Host "Autostart now points to the installed program."
-}
+# "Start with Windows" from an older copy (e.g. in Downloads) is moved to the installed one by the
+# program itself on its next start; the installer does not write autostart entries.
 
 # ---------------------------------------------------------------- 4. start
 if (-not $NoLaunch) {

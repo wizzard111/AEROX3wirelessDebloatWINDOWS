@@ -90,6 +90,13 @@ user32.PostQuitMessage.argtypes = [ctypes.c_int]
 user32.RegisterDeviceNotificationW.argtypes = [W.HANDLE, W.LPVOID, W.DWORD]
 user32.RegisterDeviceNotificationW.restype = W.HANDLE
 user32.UnregisterDeviceNotification.argtypes = [W.HANDLE]
+try:  # Windows 8+: sleep/resume notifications for a message-only window (no broadcast reaches it)
+    user32.RegisterSuspendResumeNotification.argtypes = [W.HANDLE, W.DWORD]
+    user32.RegisterSuspendResumeNotification.restype = W.HANDLE
+    user32.UnregisterSuspendResumeNotification.argtypes = [W.HANDLE]
+except AttributeError:
+    pass
+WM_POWERBROADCAST, PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC = 0x0218, 0x0007, 0x0012
 
 # HID device arrival/removal notifications (no polling for a newly plugged-in mouse)
 WM_DEVICECHANGE, DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE, DBT_DEVTYP_DEVICEINTERFACE = 0x0219, 0x8000, 0x8004, 5
@@ -124,6 +131,7 @@ class RawInput(threading.Thread):
         self._registered = {2: False, 6: False}
         self.hotplug = False      # True once HID arrival/removal notifications are registered
         self.on_hotplug = None    # called when a SteelSeries device is plugged in or removed
+        self.on_resume = None     # called when the computer wakes from sleep / hibernation
         self.hwnd = None
         self.stop_event = threading.Event()
         self.stats_lock = threading.Lock()
@@ -203,11 +211,17 @@ class RawInput(threading.Thread):
             if msg == WM_DEVICECHANGE:
                 if wp in (DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE) and lp and self.on_hotplug:
                     try:
-                        hdr = ctypes.cast(lp, ctypes.POINTER(DEV_BROADCAST_DEVICEINTERFACE)).contents
-                        name = ctypes.wstring_at(lp + _NAME_OFFSET) if hdr.dbcc_devicetype == DBT_DEVTYP_DEVICEINTERFACE else ""
+                        # not "hdr": assigning that name here would make it local to proc and break WM_INPUT
+                        bc = ctypes.cast(lp, ctypes.POINTER(DEV_BROADCAST_DEVICEINTERFACE)).contents
+                        name = ctypes.wstring_at(lp + _NAME_OFFSET) if bc.dbcc_devicetype == DBT_DEVTYP_DEVICEINTERFACE else ""
                         if self.vid in name.upper(): self.on_hotplug()
                     except Exception:
                         pass
+                return 1
+            if msg == WM_POWERBROADCAST:
+                if wp in (PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC) and self.on_resume:
+                    try: self.on_resume()
+                    except Exception: pass
                 return 1
             if msg == WM_APP_REREGISTER:
                 try: self._register(hwnd)
@@ -263,6 +277,8 @@ class RawInput(threading.Thread):
                                              GUID_DEVINTERFACE_HID)
         notify = user32.RegisterDeviceNotificationW(hwnd, ctypes.byref(filt), 0)
         self.hotplug = bool(notify)
+        try: power = user32.RegisterSuspendResumeNotification(hwnd, 0)  # 0 = DEVICE_NOTIFY_WINDOW_HANDLE
+        except AttributeError: power = None
         try:
             self._register(hwnd)
             if self.stop_event.is_set(): return
@@ -276,6 +292,7 @@ class RawInput(threading.Thread):
         finally:
             self.hotplug = False
             if notify: user32.UnregisterDeviceNotification(notify)
+            if power: user32.UnregisterSuspendResumeNotification(power)
             for usage in (2, 6):
                 if self._registered[usage]:
                     user32.RegisterRawInputDevices(ctypes.byref(RAWINPUTDEVICE(1, usage, RIDEV_REMOVE, None)), 1,

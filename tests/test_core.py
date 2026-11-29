@@ -159,5 +159,15 @@ class CoreTests(unittest.TestCase):
         macro.key=key
         with self.assertRaises(OSError):macro.run([('combo',[65,66])])
         self.assertEqual(events,[(65,False),(65,True)])
+    def test_raw_input_proc_does_not_shadow_loop_variables(self):
+        # proc() assigning e.g. "hdr" made it a local name of proc: every WM_INPUT then raised
+        # UnboundLocalError (silently caught), so smart lighting, macros and multi-click never saw input.
+        tree = ast.parse(source)
+        loop = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == '_message_loop')
+        proc = next(n for n in loop.body if isinstance(n, ast.FunctionDef) and n.name == 'proc')
+        outer = {t.id for n in loop.body if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
+        inner = {n.id for n in ast.walk(proc) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+        self.assertTrue({'hdr', 'buf', 'size'} <= outer)
+        self.assertEqual(outer & inner, set())
 
 if __name__=='__main__':unittest.main()

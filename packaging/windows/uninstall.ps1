@@ -63,8 +63,10 @@ if (Test-Path $UninstallKey) { Remove-Item $UninstallKey -Recurse -Force; Write-
 if (Test-Path $InstallDir) {
     $self = $PSCommandPath
     if ($self -and $self.StartsWith((Resolve-Path $InstallDir).Path, [StringComparison]::OrdinalIgnoreCase)) {
-        # This script runs from the folder it deletes: finish the deletion after it exits.
-        Start-Process cmd.exe -ArgumentList "/c timeout /t 2 /nobreak >nul & rmdir /s /q `"$InstallDir`"" -WindowStyle Hidden
+        # Started straight from the install folder (normally "Uninstall Aerox Lite.cmd" runs a copy in %TEMP%):
+        # remove everything but this script, which Windows will not let go while it runs.
+        Get-ChildItem $InstallDir -Force | Where-Object { $_.FullName -ne $self } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "Delete the folder $InstallDir after closing this window to finish."
     } else {
         Remove-Item $InstallDir -Recurse -Force
     }
